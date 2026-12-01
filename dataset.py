@@ -100,6 +100,21 @@ class RPlanDataset(Dataset):
     def __len__(self):
         return len(self.ds)
 
+    def split(self, train_fraction=0.8, seed=42):
+        if not 0 < train_fraction < 1:
+            raise ValueError("train_fraction must be between 0 and 1")
+
+        indices = torch.randperm(
+            len(self),
+            generator=torch.Generator().manual_seed(seed),
+        ).tolist()
+
+        train_size = int(len(self) * train_fraction)
+        return (
+            Subset(self, indices[:train_size]),
+            Subset(self, indices[train_size:]),
+        )
+
     def __getitem__(self, idx):
         house_mask = self.ds[idx]["conditioning_image"]
 
