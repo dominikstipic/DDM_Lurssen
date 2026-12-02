@@ -140,6 +140,16 @@ class RPlanDataset(Dataset):
 
         return img, house_mask
 
+def get_rplan_loader(batch_size, image_size, perc=0.7):
+    seed = 30
+    generator = torch.Generator()
+    generator.manual_seed(seed)
+    train_dataset = RPlanDataset(image_size=image_size)
+    train_dataset, test_dataset = train_dataset.split(perc)
+    train_dataloader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, generator=generator)
+    test_dataloader = DataLoader(test_dataset,  batch_size=batch_size, shuffle=True, generator=generator)
+    return train_dataloader, test_dataloader
+
 if __name__ == "__main__":
     transform = transforms.Compose([
             transforms.ToTensor(),
