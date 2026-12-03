@@ -36,6 +36,7 @@ def diagnostics(step, batch_losses, kid_steps, kid_means, model, dataloader, T, 
         # Store history for plotting
         kid_steps.append(step)
         kid_means.append(kid_mean)
+        model.train()
     
 
     # Plot Loss and KID side-by-side or stacked
@@ -66,7 +67,7 @@ image_size = 32
 train_dataloader, test_dataloader = get_rplan_loader(batch_size=batch_size, image_size=image_size) 
 
 T = 1000
-epochs = 2
+epochs = 3000
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 model = UNet2DModel(
@@ -74,9 +75,19 @@ model = UNet2DModel(
     in_channels=3,
     out_channels=3,
     layers_per_block=1,
-    block_out_channels=(32, 64, 128, 256),
-    down_block_types=("DownBlock2D",) * 4,
-    up_block_types=("UpBlock2D",) * 4,
+    block_out_channels=(64, 128, 256, 512),
+    down_block_types=(
+        "DownBlock2D",
+        "DownBlock2D",
+        "AttnDownBlock2D",
+        "AttnDownBlock2D",
+    ),
+    up_block_types=(
+        "AttnUpBlock2D",
+        "AttnUpBlock2D",
+        "UpBlock2D",
+        "UpBlock2D",
+    ),
     norm_num_groups=8,
     add_attention=False,
 ).to(device)
@@ -86,8 +97,8 @@ optimizer = optim.AdamW(
     lr=2e-4,  # Learning rate
     weight_decay=1e-4,  # L2 penalty (optional)
 )
-total_steps = epochs * len(train_dataloader)
-scheduler = CosineAnnealingLR(optimizer, T_max=total_steps, eta_min=1e-6)
+max_train_steps = 100_000
+scheduler = CosineAnnealingLR(optimizer, T_max=max_train_steps, eta_min=1e-6)
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 print(f"DEVICE={device}")
@@ -107,7 +118,7 @@ kid_means    = []
 best_model_path = Path("models/rplan_best.pth")
 best_model_path.parent.mkdir(parents=True, exist_ok=True)
 
-patience = 10
+patience = 30
 min_delta = 0.0
 best_kid = float("inf")
 checks_without_improvement = 0
@@ -146,7 +157,7 @@ for epoch in range(epochs):
         scheduler.step()
         batch_losses.append(batch_loss.item())
 
-        if global_step != 0 and global_step % 500 == 0:
+        if global_step != 0 and global_step % 1000 == 0:
             diagnostics(
                 step=global_step, 
                 batch_losses=batch_losses, 
