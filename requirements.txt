@@ -1,0 +1,11 @@
+torch
+torchvision
+diffusers
+datasets
+torchmetrics
+torch-fidelity
+tqdm
+matplotlib
+Pillow
+numpy
+opencv-python
