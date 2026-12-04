@@ -1,14 +1,15 @@
-from torchvision import datasets, transforms
-from torch.utils.data import DataLoader, Subset
 import matplotlib.pyplot as plt
 import torchvision
 import torch
 from tqdm import tqdm
-from dataset import RPlanDataset
 from diffusers import UNet2DModel
 from diffusion import diffusion_schedule, evaluate, reverse_sample
 import torch.optim as optim
-from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch.optim.lr_scheduler import (
+    LinearLR,
+    CosineAnnealingLR,
+    SequentialLR
+)
 from dataset import get_rplan_loader
 from pathlib import Path
 import torch.nn.functional as F
@@ -66,8 +67,8 @@ batch_size = 32
 image_size = 32
 train_dataloader, test_dataloader = get_rplan_loader(batch_size=batch_size, image_size=image_size) 
 
-T = 1000
-epochs = 3000
+T = 1_000
+epochs = 1000
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 model = UNet2DModel(
@@ -98,7 +99,30 @@ optimizer = optim.AdamW(
     weight_decay=1e-4,  # L2 penalty (optional)
 )
 max_train_steps = 100_000
-scheduler = CosineAnnealingLR(optimizer, T_max=max_train_steps, eta_min=1e-6)
+warmup_steps=1_000
+warmup_scheduler = LinearLR(
+    optimizer,
+    start_factor=0.01,
+    end_factor=1.0,
+    total_iters=warmup_steps
+)
+
+cosine_scheduler = CosineAnnealingLR(
+    optimizer,
+    T_max=max_train_steps - warmup_steps,
+    eta_min=1e-6
+)
+
+scheduler = SequentialLR(
+    optimizer,
+    schedulers=[
+        warmup_scheduler,
+        cosine_scheduler
+    ],
+    milestones=[warmup_steps]
+)
+
+
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 print(f"DEVICE={device}")
@@ -157,7 +181,7 @@ for epoch in range(epochs):
         scheduler.step()
         batch_losses.append(batch_loss.item())
 
-        if global_step != 0 and global_step % 1000 == 0:
+        if global_step != 0 and global_step % 3000 == 0:
             diagnostics(
                 step=global_step, 
                 batch_losses=batch_losses, 
