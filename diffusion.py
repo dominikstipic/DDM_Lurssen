@@ -38,13 +38,17 @@ def reverse_sample(model, shape, T, betas, alpha_cumprod, sigmas=None, device="c
         t_batch = torch.full((shape[0],), idx, device=device, dtype=torch.long)
         g_t = model(z, t_batch).sample
         
+        # ADDED: Reconstruct, clamp and recalculate noise
+        x0_pred = (z - torch.sqrt(1.0 - alpha_t) * g_t) / torch.sqrt(alpha_t)
+        x0_pred = x0_pred.clamp(-1.0, 1.0)
+        g_t = (z - torch.sqrt(alpha_t) * x0_pred) / torch.sqrt(1.0 - alpha_t)
+        
         coef_z = 1.0 / torch.sqrt(1.0 - beta_t)
         coef_g = beta_t / (torch.sqrt(1.0 - alpha_t) * torch.sqrt(1.0 - beta_t))
         z_hat = coef_z * z - coef_g * g_t
-        
+
         epsilon = torch.randn_like(z)
-        
-        #sigma_t = beta_t.sqrt() if sigmas is None else sigmas[idx]
+
         sigma_t = torch.sqrt((1-alpha_cumprod[idx-1])/(1-alpha_t)*beta_t) if sigmas is None else sigmas[idx]
         z = z_hat + sigma_t * epsilon
 
@@ -57,7 +61,7 @@ def reverse_sample(model, shape, T, betas, alpha_cumprod, sigmas=None, device="c
     coef_g1 = beta_1 / (torch.sqrt(1.0 - alpha_1) * torch.sqrt(1.0 - beta_1))
     
     x = coef_z1 * z - coef_g1 * g_1
-    return x
+    return x.clamp(-1.0, 1.0)
 
 @torch.no_grad()
 def evaluate(dataloader,
@@ -81,6 +85,7 @@ def evaluate(dataloader,
                                    sigmas=None, 
                                    device=device)
 
+        import pdb; pdb.set_trace()
         # Preprocess fake images to match requirements [0, 255] uint8
         fake_imgs = (fake_imgs - fake_imgs.min())/(fake_imgs.max()-fake_imgs.min()).max()
         fake_imgs = (fake_imgs.clamp(0,1) * 255.0).byte()
