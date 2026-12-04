@@ -85,10 +85,8 @@ def evaluate(dataloader,
                                    sigmas=None, 
                                    device=device)
 
-        import pdb; pdb.set_trace()
         # Preprocess fake images to match requirements [0, 255] uint8
-        fake_imgs = (fake_imgs - fake_imgs.min())/(fake_imgs.max()-fake_imgs.min()).max()
-        fake_imgs = (fake_imgs.clamp(0,1) * 255.0).byte()
+        fake_imgs = ((fake_imgs * 0.5 + 0.5).clamp(0, 1) * 255.0).byte()        
         real_imgs = ((real_imgs * 0.5 + 0.5).clamp(0,1) * 255.0).byte()
         
         # Feed them into the KID metric (it keeps an internal buffer)
