@@ -1,0 +1,65 @@
+#!/bin/bash
+#PBS -N rplan
+#PBS -q gpu
+#PBS -l select=1:ncpus=8:ngpus=1:mem=32gb
+#PBS -l walltime=04:00:00
+#PBS -j oe
+
+set -e
+
+cd "$PBS_O_WORKDIR"
+
+mkdir -p logs
+
+exec > "logs/train_${PBS_JOBID}.log" 2>&1
+
+module load cray-python/3.11.7
+
+unset PYTHONPATH
+
+export PYTHONNOUSERSITE=1
+export PYTHONUNBUFFERED=1
+export MPLBACKEND=Agg
+
+VENV="$PBS_O_WORKDIR/.venv_supek"
+PYTHON="$VENV/bin/python"
+
+# Prevent libraries from attempting Hugging Face downloads
+export HF_HUB_OFFLINE=1
+export HF_DATASETS_OFFLINE=1
+
+echo "=========================================="
+echo "Job ID: $PBS_JOBID"
+echo "Hostname: $(hostname)"
+echo "Started: $(date)"
+echo "Working directory: $(pwd)"
+echo "Python: $PYTHON"
+echo "=========================================="
+
+if [ ! -x "$PYTHON" ]; then
+    echo "ERROR: Virtual environment not found"
+    exit 1
+fi
+
+nvidia-smi
+
+"$PYTHON" -c "
+import torch
+import torchvision
+import diffusers
+import cv2
+
+print('PyTorch:', torch.__version__)
+print('CUDA version:', torch.version.cuda)
+print('CUDA available:', torch.cuda.is_available())
+
+assert torch.cuda.is_available(), 'CUDA unavailable'
+
+print('GPU:', torch.cuda.get_device_name(0))
+"
+
+echo "Starting training..."
+
+"$PYTHON" -u train.py
+
+echo "Training finished: $(date)"
