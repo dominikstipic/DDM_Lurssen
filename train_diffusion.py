@@ -3,7 +3,7 @@ import torchvision
 import torch
 from tqdm import tqdm
 from diffusers import UNet2DModel
-from diffusion import diffusion_schedule, evaluate, reverse_sample
+from utils import diffusion_schedule, evaluate, reverse_sample
 import torch.optim as optim
 from torch.optim.lr_scheduler import (
     LinearLR,

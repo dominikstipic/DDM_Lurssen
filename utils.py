@@ -64,6 +64,36 @@ def reverse_sample(model, shape, T, betas, alpha_cumprod, sigmas=None, device="c
     return x.clamp(-1.0, 1.0)
 
 @torch.no_grad()
+def flow_sample(
+    model,
+    shape,
+    device,
+    num_steps=50
+):
+    model.eval()
+
+    # Start from Gaussian noise
+    x = torch.randn(shape, device=device)
+
+    dt = 1.0 / num_steps
+
+    for i in range(num_steps):
+
+        t = torch.full(
+            (shape[0],),
+            i * dt,
+            device=device
+        )
+
+        predicted_velocity = model(
+            x, t * 1000
+        ).sample
+
+        x = x + dt * predicted_velocity
+
+    return x
+
+@torch.no_grad()
 def evaluate(dataloader,
              model, 
              T, 
