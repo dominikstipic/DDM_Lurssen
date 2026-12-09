@@ -1,8 +1,7 @@
-import matplotlib.pyplot as plt
 import torch
 from tqdm import tqdm
 from diffusers import UNet2DModel
-from utils import diffusion_schedule, evaluate, reverse_sample
+from utils import diffusion_schedule
 import torch.optim as optim
 from torch.optim.lr_scheduler import (
     LinearLR,
@@ -12,13 +11,67 @@ from torch.optim.lr_scheduler import (
 from dataset import get_rplan_loader
 from pathlib import Path
 import torch.nn.functional as F
+from torchmetrics.image.kid import KernelInceptionDistance
+
+@torch.no_grad()
+def evaluate_flow(model, dataloader, metric, device,
+                  num_steps=50, num_samples=512):
+
+    model.eval()
+    metric.reset()
+
+    samples = 0
+
+    # Use the same initial noise across evaluations
+    generator = torch.Generator(device=device)
+    generator.manual_seed(42)
+
+    for img_batch, _ in dataloader:
+
+        real = img_batch[:num_samples - samples].to(device)
+        batch_size = real.shape[0]
+
+        x = torch.randn(
+            real.shape,
+            device=device,
+            generator=generator
+        )
+
+        dt = 1.0 / num_steps
+
+        # Euler integration
+        for step in range(num_steps):
+
+            t = torch.full(
+                (batch_size,),
+                step * dt * 1000,
+                device=device
+            )
+
+            velocity = model(x, t).sample
+            x = x + dt * velocity
+
+        real = ((real * 0.5 + 0.5).clamp(0, 1) * 255).byte()
+        fake = ((x * 0.5 + 0.5).clamp(0, 1) * 255).byte()
+
+        metric.update(real, real=True)
+        metric.update(fake, real=False)
+
+        samples += batch_size
+
+        if samples >= num_samples:
+            break
+
+    kid_mean, kid_std = metric.compute()
+
+    return kid_mean.item(), kid_std.item()
 
 batch_size = 32
 image_size = 32
 train_dataloader, test_dataloader = get_rplan_loader(batch_size=batch_size, image_size=image_size) 
 
 T = 1_000
-epochs = 100
+epochs = 1_000
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 model = UNet2DModel(
@@ -76,25 +129,25 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 print(f"DEVICE={device}")
 model = model.to(device)
 
-# Generate the beta schedule
-betas = diffusion_schedule(T).to(device)
-
-# Precompute cumulative signal coefficients
-alpha_cumprod = torch.cumprod(1.0 - betas, dim=0).to(device)
-
 batch_losses = []
 kid_steps    = []
 kid_means    = []
 
-
 best_model_path = Path("models/rplan_flow_best.pth")
 best_model_path.parent.mkdir(parents=True, exist_ok=True)
 
-patience = 30
+kid_metric = KernelInceptionDistance(
+    subset_size=100,
+    subsets=20,
+    normalize=False
+).to(device)
+
+eval_every = 5
+patience = 6
 min_delta = 0.0
 best_kid = float("inf")
 checks_without_improvement = 0
-early_stop = False
+global_step = 0
 
 for epoch in range(epochs):
     model.train()
@@ -107,7 +160,6 @@ for epoch in range(epochs):
 
         # Real images
         x1 = img_batch.to(device)
-
         current_batch_size = x1.shape[0]
 
         # Gaussian noise
@@ -137,18 +189,85 @@ for epoch in range(epochs):
         optimizer.step()
         scheduler.step()
 
+        global_step += 1
         epoch_loss += batch_loss.item()
         batch_losses.append(batch_loss.item())
 
-        torch.save(
-            {
-                "model_state_dict": model.state_dict(),
-                "epoch": epoch,
-            },
-            best_model_path,
+    epoch_loss /= len(train_dataloader)
+    tqdm.write(f"* EPOCH LOSS={epoch_loss:.6f}")
+
+    # ==========================================
+    # Evaluation and early stopping
+    # ==========================================
+
+    if (epoch + 1) % eval_every == 0:
+        print(f"Evaluating FLOW at epoch {epoch}")
+        kid_mean, kid_std = evaluate_flow(
+            model=model,
+            dataloader=test_dataloader,
+            metric=kid_metric,
+            device=device
         )
 
+        kid_steps.append(global_step)
+        kid_means.append(kid_mean)
 
-    epoch_loss /= len(train_dataloader)
+        tqdm.write(
+            f"* KID={kid_mean:.6f} ± {kid_std:.6f}"
+        )
 
-    tqdm.write(f"* EPOCH LOSS={epoch_loss:.6f}")
+        # Check whether the model has improved
+        if kid_mean < best_kid - min_delta:
+
+            best_kid = kid_mean
+            checks_without_improvement = 0
+
+            torch.save(
+                {
+                    "model_state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "scheduler_state_dict": scheduler.state_dict(),
+                    "epoch": epoch + 1,
+                    "global_step": global_step,
+                    "kid": best_kid,
+                },
+                best_model_path
+            )
+
+            tqdm.write(
+                f"New best model saved! KID={best_kid:.6f}"
+            )
+
+        else:
+
+            checks_without_improvement += 1
+
+            tqdm.write(
+                f"No improvement: "
+                f"{checks_without_improvement}/{patience}"
+            )
+
+        # Stop training
+        if checks_without_improvement >= patience:
+
+            tqdm.write(
+                f"Early stopping triggered at epoch {epoch + 1}. "
+                f"Best KID={best_kid:.6f}"
+            )
+
+            break
+
+
+# Restore the best model
+if best_model_path.exists():
+
+    checkpoint = torch.load(
+        best_model_path,
+        map_location=device
+    )
+
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+
+    print(f"Best epoch: {checkpoint['epoch']}")
+    print(f"Best KID: {checkpoint['kid']:.6f}")
