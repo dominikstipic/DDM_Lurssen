@@ -84,12 +84,10 @@ def soft_dilate(x):
 
 
 def soft_open(x):
-
     return soft_dilate(soft_erode(x))
 
 
 def soft_skeletonize(x, iterations=5):
-
     skeleton = F.relu(x - soft_open(x))
 
     for _ in range(iterations):

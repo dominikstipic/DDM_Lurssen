@@ -7,6 +7,8 @@ import matplotlib.pyplot as plt
 import cv2
 import numpy as np
 from datasets import load_dataset
+from pathlib import Path
+import torch
 
 class BlueprintDataset(Dataset):
     path = "data/blueprints"
@@ -115,6 +117,70 @@ class RPlanDataset(Dataset):
             Subset(self, indices[train_size:]),
         )
 
+    def canonicalize_polygon(self, vertices):
+        x, y = vertices.T
+        signed_area = np.sum(
+            x * np.roll(y, -1) -
+            y * np.roll(x, -1)
+        )
+        # Clockwise orientation in image coordinates
+        if signed_area < 0:
+            vertices = vertices[::-1]
+        # Start at the topmost, then leftmost vertex
+        start = np.lexsort((vertices[:, 0], vertices[:, 1]))[0]
+
+        return np.roll(vertices, -start, axis=0)
+
+    def extract_room_polygons(self, image, epsilon=4, min_area=100):
+        # Convert tensor from [C, H, W] to [H, W, C]
+        image = image.detach().cpu().permute(1, 2, 0).numpy()
+        # Denormalize from [-1, 1] to [0, 255]
+        image = ((image + 1) / 2 * 255).clip(0, 255)
+        image = image.astype(np.uint8)
+
+        # Extract white room interiors
+        mask = cv2.inRange(
+            image,
+            np.array([190, 190, 190]),
+            np.array([255, 255, 255])
+        )
+
+        # Extract contours
+        contours, _ = cv2.findContours(
+            mask,
+            cv2.RETR_EXTERNAL,
+            cv2.CHAIN_APPROX_SIMPLE
+        )
+
+        # Sort rooms from top to bottom, then left to right
+        contours = sorted(
+            contours,
+            key=lambda c: (
+                cv2.boundingRect(c)[1],
+                cv2.boundingRect(c)[0]
+            )
+        )
+        polygons = []
+
+        for contour in contours:
+            if cv2.contourArea(contour) < min_area:
+                continue
+            polygon = cv2.approxPolyDP(
+                contour,
+                epsilon,
+                closed=True
+            ).reshape(-1, 2)
+
+            if len(polygon) < 3 or cv2.contourArea(polygon) == 0:
+                continue
+
+            polygon = self.canonicalize_polygon(polygon)
+
+            polygons.append(
+                torch.tensor(polygon, dtype=torch.float32)
+            )
+        return polygons
+
     def __getitem__(self, idx):
         house_mask = self.ds[idx]["conditioning_image"]
 
@@ -137,8 +203,9 @@ class RPlanDataset(Dataset):
             transforms.Normalize(mean=[0.5], std=[0.5])
         ])
         img = transform(pil_img)
-
-        return img, house_mask
+        polygon = self.extract_room_polygons(img)
+        polygon = torch.cat(polygon, dim=0)
+        return img, house_mask, polygon
 
 def get_rplan_loader(batch_size, image_size, perc=0.7):
     seed = 30
@@ -159,7 +226,7 @@ if __name__ == "__main__":
             )
     ])
     dataset = CustomCIFARDataset(transform=transform)
-    img,_ = dataset[0]
+    img, mask = dataset[0]
     plt.imshow(img.squeeze().permute(2,1,0))
     plt.show()
 
