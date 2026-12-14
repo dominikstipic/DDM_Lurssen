@@ -9,6 +9,7 @@ import numpy as np
 from datasets import load_dataset
 from pathlib import Path
 import torch
+from torch.nn.utils.rnn import pad_sequence
 
 class BlueprintDataset(Dataset):
     path = "data/blueprints"
@@ -207,14 +208,34 @@ class RPlanDataset(Dataset):
         polygon = torch.cat(polygon, dim=0)
         return img, house_mask, polygon
 
+def polygon_collate_fn(batch):
+    images, masks, polygons = zip(*batch)
+    images = torch.stack(images)
+    masks = torch.stack(masks)
+
+    padded_polygons = pad_sequence(
+        polygons,
+        batch_first=True,
+        padding_value=0.0,
+    )
+    return images, masks, padded_polygons
+
 def get_rplan_loader(batch_size, image_size, perc=0.7):
     seed = 30
     generator = torch.Generator()
     generator.manual_seed(seed)
-    train_dataset = RPlanDataset(image_size=image_size)
-    train_dataset, test_dataset = train_dataset.split(perc)
-    train_dataloader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, generator=generator)
-    test_dataloader = DataLoader(test_dataset,  batch_size=batch_size, shuffle=True, generator=generator)
+    dataset = RPlanDataset(image_size=image_size)
+    train_dataset, test_dataset = dataset.split(perc)
+    train_dataloader = DataLoader(train_dataset, 
+                                  batch_size=batch_size, 
+                                  shuffle=True, 
+                                  generator=generator, 
+                                  collate_fn=polygon_collate_fn)
+    test_dataloader = DataLoader(test_dataset,  
+                                 batch_size=batch_size, 
+                                 shuffle=True, 
+                                 generator=generator,
+                                 collate_fn=polygon_collate_fn)
     return train_dataloader, test_dataloader
 
 if __name__ == "__main__":
