@@ -182,6 +182,61 @@ class RPlanDataset(Dataset):
             )
         return polygons
 
+    def extract_doors(self, image, min_area=3, epsilon=2):
+        # [C, H, W] -> [H, W, C], normalized [-1, 1] -> [0, 1]
+        rgb = image.detach().cpu().permute(1, 2, 0).numpy()
+        rgb = ((rgb + 1) / 2).clip(0, 1)
+
+        r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+
+        door_mask = (
+            (g > 0.6)
+            & (r < 0.4)
+            & (b < 0.4)
+        ).astype(np.uint8) * 255
+
+        contours, _ = cv2.findContours(
+            door_mask,
+            cv2.RETR_EXTERNAL,
+            cv2.CHAIN_APPROX_SIMPLE,
+        )
+
+        doors = []
+
+        for contour in contours:
+            if cv2.contourArea(contour) < min_area:
+                continue
+
+            points = cv2.approxPolyDP(
+                contour,
+                epsilon,
+                closed=False,
+            ).reshape(-1, 2)
+
+            doors.append(torch.tensor(points, dtype=torch.float32))
+
+        return doors
+
+    def add_vertex_index(self, x):
+        polygon_ids = x[:, 2]
+        vertex_indices = torch.zeros_like(polygon_ids)
+
+        for polygon_id in torch.unique(polygon_ids):
+            mask = polygon_ids == polygon_id
+
+            vertex_indices[mask] = torch.arange(
+                mask.sum(),
+                device=x.device,
+                dtype=x.dtype
+            )
+
+        return torch.cat([x, vertex_indices.unsqueeze(1)], dim=1)
+
+    def normalize_polygons(self, x, resolution=256):
+        x = x.clone()
+        x[..., :2] = 2 * x[..., :2] / (resolution - 1) - 1
+        return x
+
     def __getitem__(self, idx):
         house_mask = self.ds[idx]["conditioning_image"]
 
@@ -204,9 +259,32 @@ class RPlanDataset(Dataset):
             transforms.Normalize(mean=[0.5], std=[0.5])
         ])
         img = transform(pil_img)
-        polygon = self.extract_room_polygons(img)
-        polygon = torch.cat(polygon, dim=0)
-        return img, house_mask, polygon
+        
+        polygons = self.extract_room_polygons(img)
+        doors = self.extract_doors(img)
+        all_shapes = polygons + doors
+
+        polygons_with_index = [
+            torch.cat(
+                [
+                    polygon,
+                    torch.full(
+                        (polygon.shape[0], 1),
+                        i,
+                        dtype=polygon.dtype,
+                        device=polygon.device,
+                    ),
+                ],
+                dim=1,
+            )
+            for i, polygon in enumerate(all_shapes)
+        ]
+        if not polygons_with_index:
+            raise Exception("Empty polygon list") 
+        points = torch.cat(polygons_with_index, dim=0)
+        points[:,0:2] = self.normalize_polygons(points[:,0:2], resolution=self.image_size)
+        points = self.add_vertex_index(points)
+        return img, house_mask, points
 
 def polygon_collate_fn(batch):
     images, masks, polygons = zip(*batch)
@@ -216,7 +294,7 @@ def polygon_collate_fn(batch):
     padded_polygons = pad_sequence(
         polygons,
         batch_first=True,
-        padding_value=0.0,
+        padding_value=-1,
     )
     return images, masks, padded_polygons
 

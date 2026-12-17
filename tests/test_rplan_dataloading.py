@@ -15,9 +15,8 @@ from torch.nn.utils.rnn import pad_sequence
 padded_polygons = pad_sequence(
         [polygon1, polygon2, polygon3],
         batch_first=True,
-        padding_value=0.0,
+        padding_value=-1,
     )
-
 padded_polygons.shape
 
 print("####################################")
@@ -30,3 +29,6 @@ _, _, polygons = next(iter(train_dataloader))
 print(polygons.shape)
 _, _, polygons = next(iter(train_dataloader))
 print(polygons.shape)
+
+print("####################################")
+print(polygons[0])
