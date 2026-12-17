@@ -64,7 +64,7 @@ def diagnostics(step, batch_losses, kid_steps, kid_means, model, dataloader, T, 
 #####################################
 
 batch_size = 32
-image_size = 32
+image_size = 256
 train_dataloader, test_dataloader = get_rplan_loader(batch_size=batch_size, image_size=image_size) 
 
 T = 1_000
